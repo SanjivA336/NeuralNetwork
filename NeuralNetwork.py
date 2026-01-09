@@ -178,13 +178,13 @@ class NeuralNetwork:
                 grad = self.gradient(y, y_pred)
                 self.train(grad)
                 total_loss += self.loss(y, y_pred)
-            if epoch % (epochs // intervals) == 0:
+            if intervals != 0 and epoch % (epochs // intervals) == 0:
                 print(f"Epoch {epoch}: Loss = {total_loss/len(X)}")
-
+    
     def test(self, X: list[list[float]], Y: list[list[float]], threshold: float = 0.5) -> float:
 
         if len(X) != len(Y):
-            raise ValueError("X and Y must have the same number of samples")
+            raise ValueError(f"Error in NeuralNetwork.test(): X and Y must be the same length.\nCurrent lengths:\n\tX - {len(X)}\n\tY - {len(Y)}")
 
         n = len(X)
         correct = 0.0
@@ -200,18 +200,36 @@ class NeuralNetwork:
                 if pred_class == true_class:
                     correct += 1
 
-            # Single output (binary classification or regression)
+            # Single output (binary classifier or regression)
             else:
-                if self.loss_method == "bce":  # binary classification
+                if self.loss_method == "bce":  # Binary classifier
                     pred_class = 1 if y_pred[0] > threshold else 0
                     if pred_class == y_actual[0]:
                         correct += 1
-                else:  # regression
-                    # normalized MSE
+                else:  # Regression
                     mse = (y_pred[0] - y_actual[0]) ** 2
                     variance = np.var([yt[0] for yt in Y]) or 1
                     correct += max(0, 1 - mse / variance)
 
         score = (correct / n) * 100
         return round(float(score), 2)
+    
+
+    def run_and_test(self, X: list[list[float]], Y: list[list[float]], epochs: int, partition: float = 0.7, intervals: int = 10, threshold: float = 0.5):
+        if len(X) != len(Y):
+            raise ValueError(f"Error in NeuralNetwork.run_and_test(): X and Y must be the same length.\nCurrent lengths:\n\tX - {len(X)}\n\tY - {len(Y)}")
+
+        n = len(X)
+        training_partition = int(n * partition)
+
+        X_train = X[:training_partition]
+        Y_train = X[:training_partition]
+
+        X_test = X[training_partition:]
+        Y_test = Y[training_partition:]
+
+        for interval in range(intervals):
+            self.run(X_train, Y_train, epochs // intervals, 0)
+            self.test(X_test, Y_test, threshold)
+            print(f"Test Accuracy after interval {interval} (Epoch {interval * (epochs // intervals)}): {self.test(X_test, Y_test, threshold)}%")
 
