@@ -15,9 +15,20 @@ def sigmoid_derivative(x):
     s = sigmoid(x)
     return s * (1 - s)
 
+def relu(x):
+    return max(0, x)
+
+def relu_derivative(x):
+    return 1 if x > 0 else 0
+
+def leaky_relu(x):
+    return x if x > 0 else 0.01 * x
+
+def leaky_relu_derivative(x):
+    return 1 if x > 0 else 0.01
 
 class Layer:
-    def __init__(self, input_size: int, output_size: int, act_func: Callable, act_der: Callable):
+    def __init__(self, input_size: int, output_size: int, act_func: Callable, act_der: Callable, reg_rate: float = 0.01, regularization: Optional[Literal["l1", "l2"]] = None):
         self.input_size: int = input_size
         self.output_size: int = output_size
         self.Weights: list[list[float]] = [[random.uniform(-0.5, 0.5) for _ in range(input_size)] for _ in range(output_size)]
@@ -26,6 +37,8 @@ class Layer:
         self.Output_pre_act: list[float] = []
         self.act_func: Callable = act_func
         self.act_der: Callable = act_der
+        self.regularization = regularization
+        self.reg_rate = reg_rate
 
     def forward(self, X: list[float]) -> list[float]:
         if self.input_size != len(X):
@@ -57,6 +70,7 @@ class Layer:
             dL_dz = Gradients[neuron_i] * self.act_der(self.Output_pre_act[neuron_i])
             for input_i in range(self.input_size):
                 w_i = self.Weights[neuron_i][input_i]
+                
                 result[input_i] += dL_dz * w_i
 
         return result
@@ -76,27 +90,34 @@ class Layer:
                 x_i = self.Input[input_i]
                 w_i = self.Weights[neuron_i][input_i]
 
-                self.Weights[neuron_i][input_i] -= dL_dz * x_i * learning_rate
+                # Regularization
+                reg = 0
+                if self.regularization == "l1":
+                    reg = self.reg_rate * np.sign(w_i)
+                elif self.regularization == "l2":
+                    reg = self.reg_rate * w_i
+
+                self.Weights[neuron_i][input_i] -= learning_rate * (dL_dz * x_i + reg)
                 result[input_i] += dL_dz * w_i
 
-            self.Bias[neuron_i] -= dL_dz * learning_rate
+            self.Bias[neuron_i] -= learning_rate * dL_dz
 
         return result
 
 class NeuralNetwork:
-    def __init__(self, input_size: int, output_size: int, hidden_depth: int, width: int, learning_rate: float, loss_method: Literal["mse", "bce", "cce"], activation_function: Callable, activation_derivative: Callable,):
+    def __init__(self, input_size: int, output_size: int, hidden_depth: int, width: int, learning_rate: float, loss_method: Literal["mse", "bce", "cce"], activation_function: Callable, activation_derivative: Callable, reg_rate: float = 0.01, regularization: Optional[Literal["l1", "l2"]] = None):
         self.input_size: int = input_size
         self.output_size: int = output_size
         self.hidden_depth: int = hidden_depth
         self.width: int = width
         self.learning_rate: float = learning_rate
-        self.layers: list[Layer] = [Layer(input_size, width, activation_function, activation_derivative)]
+        self.layers: list[Layer] = [Layer(input_size, width, activation_function, activation_derivative, reg_rate, regularization)]
         self.loss_method: Literal["mse", "bce", "cce"] = loss_method
 
         for _ in range(hidden_depth):
-            self.layers.append(Layer(width, width, activation_function, activation_derivative))
+            self.layers.append(Layer(width, width, activation_function, activation_derivative, reg_rate, regularization))
 
-        self.layers.append(Layer(width, output_size, activation_function, activation_derivative))
+        self.layers.append(Layer(width, output_size, activation_function, activation_derivative, reg_rate, regularization))
 
     def forward(self, X: list[float]) -> list[float]:
         if self.hidden_depth + 2 != len(self.layers):
@@ -133,7 +154,7 @@ class NeuralNetwork:
     
     def loss(self, Y_actual: list[float], Y_pred: list[float]) -> float:
         if len(Y_pred) != len(Y_actual):
-            raise ValueError(f"Error in NeuralNetwork.loss(): X_pred and X_actual must be the same length.\nCurrent lengths:\n\tX_actual - {len(Y_actual)}\n\tX_pred - {len(Y_pred)}")
+            raise ValueError(f"Error in NeuralNetwork.loss(): Y_pred and Y_actual must be the same length.\nCurrent lengths:\n\tY_actual - {len(Y_actual)}\n\tY_pred - {len(Y_pred)}")
 
         match self.loss_method:
             case "mse":
@@ -155,8 +176,8 @@ class NeuralNetwork:
 
     def gradient(self, Y_actual: list[float], Y_pred: list[float]) -> list[float]:
         if len(Y_pred) != len(Y_actual):
-            raise ValueError(f"Error in NeuralNetwork.gradient(): X_pred and X_actual must be the same length.\nCurrent lengths:\n\tX_actual - {len(Y_actual)}\n\tX_pred - {len(Y_pred)}")
-        
+            raise ValueError(f"Error in NeuralNetwork.gradient(): Y_pred and Y_actual must be the same length.\nCurrent lengths:\n\tY_actual - {len(Y_actual)}\n\tY_pred - {len(Y_pred)}")
+
         n = len(Y_pred)
 
         match self.loss_method:
@@ -223,13 +244,36 @@ class NeuralNetwork:
         training_partition = int(n * partition)
 
         X_train = X[:training_partition]
-        Y_train = X[:training_partition]
+        Y_train = Y[:training_partition]
 
         X_test = X[training_partition:]
         Y_test = Y[training_partition:]
 
+        epochs_per_interval = epochs // intervals
         for interval in range(intervals):
-            self.run(X_train, Y_train, epochs // intervals, 0)
+            self.run(X_train, Y_train, epochs_per_interval, 0)
             self.test(X_test, Y_test, threshold)
-            print(f"Test Accuracy after interval {interval} (Epoch {interval * (epochs // intervals)}): {self.test(X_test, Y_test, threshold)}%")
+            print(f"Interval {interval} (Epoch {interval * epochs_per_interval}):\t Training Accuracy = {self.test(X_train, Y_train, threshold)}%\t Test Accuracy = {self.test(X_test, Y_test, threshold)}%")
 
+        print(f"Final Accuracy: {self.test(X_test, Y_test, threshold)}%")
+        self.save_to_file("model_weights.txt")
+
+    def save_to_file(self, filename: str):
+        with open(filename, 'w') as file:
+            for layer in self.layers:
+                for neuron_weights in layer.Weights:
+                    file.write(','.join(map(str, neuron_weights)) + '\n')
+                file.write(','.join(map(str, layer.Bias)) + '\n')
+
+    def load_from_file(self, filename: str):
+        with open(filename, 'r') as file:
+            lines = file.readlines()
+            index = 0
+            for layer in self.layers:
+                for neuron_i in range(layer.output_size):
+                    weights_line = lines[index].strip()
+                    layer.Weights[neuron_i] = list(map(float, weights_line.split(',')))
+                    index += 1
+                bias_line = lines[index].strip()
+                layer.Bias = list(map(float, bias_line.split(',')))
+                index += 1
